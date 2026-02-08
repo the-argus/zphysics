@@ -36,11 +36,11 @@ pub const BodyId = enum(BodyIdInt) {
     _,
 
     pub inline fn indexBits(self: BodyId) BodyIdInt {
-        return @intFromEnum(self) & @intFromEnum(BodyId.index_bits);
+        return @backingInt(self) & @backingInt(BodyId.index_bits);
     }
 
     pub inline fn toJpc(self: BodyId) c.JPC_BodyID {
-        return .{ .id = @intFromEnum(self) };
+        return .{ .id = @backingInt(self) };
     }
 };
 
@@ -50,7 +50,7 @@ pub const SubShapeId = enum(SubShapeIdInt) {
     _,
 
     pub inline fn toJpc(self: SubShapeId) c.JPC_SubShapeID {
-        return .{ .id = @intFromEnum(self) };
+        return .{ .id = @backingInt(self) };
     }
 };
 
@@ -1049,7 +1049,7 @@ pub const DebugRenderer = if (!debug_renderer_enabled) extern struct {} else ext
     }
 
     pub fn createSingleton(debug_renderer_impl: *anyopaque) !void {
-        switch (@as(DebugRendererResult, @enumFromInt(c.JPC_CreateDebugRendererSingleton(debug_renderer_impl)))) {
+        switch (@as(DebugRendererResult, @fromBackingInt(@intCast(c.JPC_CreateDebugRendererSingleton(debug_renderer_impl))))) {
             .success => {
                 return;
             },
@@ -1249,9 +1249,10 @@ const SizeAndAlignment = packed struct(u64) {
 };
 const mem_alignment = 16;
 pub const GlobalState = struct {
+    io: std.Io,
     mem_allocator: std.mem.Allocator,
     mem_allocations: std.AutoHashMap(usize, SizeAndAlignment),
-    mem_mutex: std.Thread.Mutex = .{},
+    mem_mutex: std.Io.Mutex = .init,
 
     temp_allocator: *TempAllocator,
     job_system: *JobSystem,
@@ -1266,7 +1267,7 @@ pub const AssertFailedFunc = *const fn (
     line: u32,
 ) callconv(.c) bool;
 
-pub fn init(allocator: std.mem.Allocator, args: struct {
+pub fn init(allocator: std.mem.Allocator, io: std.Io, args: struct {
     temp_allocator_size: u32 = 16 * 1024 * 1024,
     max_jobs: u32 = max_physics_jobs,
     max_barriers: u32 = max_physics_barriers,
@@ -1275,6 +1276,7 @@ pub fn init(allocator: std.mem.Allocator, args: struct {
     std.debug.assert(state == null);
 
     state = .{
+        .io = io,
         .mem_allocator = allocator,
         .mem_allocations = std.AutoHashMap(usize, SizeAndAlignment).init(allocator),
         .temp_allocator = undefined,
@@ -1298,10 +1300,11 @@ pub fn preReload() GlobalState {
     return tmp;
 }
 
-pub fn postReload(allocator: std.mem.Allocator, prev_state: GlobalState) void {
+pub fn postReload(allocator: std.mem.Allocator, io: std.Io, prev_state: GlobalState) void {
     std.debug.assert(state == null);
 
     state = prev_state;
+    state.?.io = io;
     state.?.mem_allocator = allocator;
     state.?.mem_allocations.allocator = allocator;
 
@@ -1362,7 +1365,7 @@ pub const PhysicsSystem = opaque {
     pub fn getNumActiveBodies(physics_system: *const PhysicsSystem) u32 {
         return c.JPC_PhysicsSystem_GetNumActiveBodies(
             @as(*const c.JPC_PhysicsSystem, @ptrCast(physics_system)),
-            @intFromEnum(BodyType.rigid_body),
+            @backingInt(BodyType.rigid_body),
         );
     }
     pub fn getMaxBodies(physics_system: *const PhysicsSystem) u32 {
@@ -1543,7 +1546,7 @@ pub const PhysicsSystem = opaque {
     }
 
     /// NOTE: Advanced. This function is *not* protected by a lock, use with care!
-    /// Returns a slice of size `getMaxBodies()`. 
+    /// Returns a slice of size `getMaxBodies()`.
     /// Some pointers likely point to freed bodies so it is caller's responsibility to validate before use
     pub fn getBodiesUnsafe(physics_system: *const PhysicsSystem) []const *const Body {
         const ptr = c.JPC_PhysicsSystem_GetBodiesUnsafe(
@@ -1552,7 +1555,7 @@ pub const PhysicsSystem = opaque {
         return @as([*]const *const Body, @ptrCast(ptr))[0..physics_system.getMaxBodies()];
     }
     /// NOTE: Advanced. This function is *not* protected by a lock, use with care!
-    /// Returns a slice of size `getMaxBodies()`. 
+    /// Returns a slice of size `getMaxBodies()`.
     /// Some pointers likely point to freed bodies so it is caller's responsibility to validate before use
     pub fn getBodiesMutUnsafe(physics_system: *PhysicsSystem) []const *Body {
         const ptr = c.JPC_PhysicsSystem_GetBodiesUnsafe(@as(*c.JPC_PhysicsSystem, @ptrCast(physics_system)));
@@ -1684,7 +1687,7 @@ pub const BodyInterface = opaque {
             @ptrCast(body_ids.ptr),
             @intCast(body_ids.len),
             @ptrCast(add_state),
-            @intFromEnum(mode),
+            @backingInt(mode),
         );
     }
 
@@ -1700,7 +1703,7 @@ pub const BodyInterface = opaque {
         c.JPC_BodyInterface_AddBody(
             @as(*c.JPC_BodyInterface, @ptrCast(body_iface)),
             body_id.toJpc(),
-            @intFromEnum(mode),
+            @backingInt(mode),
         );
     }
 
@@ -1720,11 +1723,11 @@ pub const BodyInterface = opaque {
     }
 
     pub fn createAndAddBody(body_iface: *BodyInterface, settings: BodyCreationSettings, mode: Activation) !BodyId {
-        const body_id: BodyId = @enumFromInt(c.JPC_BodyInterface_CreateAndAddBody(
+        const body_id: BodyId = @fromBackingInt(@intCast(c.JPC_BodyInterface_CreateAndAddBody(
             @as(*c.JPC_BodyInterface, @ptrCast(body_iface)),
             @as(*const c.JPC_BodyCreationSettings, @ptrCast(&settings)),
-            @intFromEnum(mode),
-        ).id);
+            @backingInt(mode),
+        ).id));
         if (body_id == .invalid)
             return error.FailedToCreateBody;
         return body_id;
@@ -1791,7 +1794,7 @@ pub const BodyInterface = opaque {
             body_id.toJpc(),
             @ptrCast(shape),
             update_mass_properties,
-            @intFromEnum(activation_mode),
+            @backingInt(activation_mode),
         );
     }
 
@@ -1901,7 +1904,7 @@ pub const BodyInterface = opaque {
     }
 
     pub fn setPosition(body_iface: *BodyInterface, body_id: BodyId, in_position: [3]Real, in_activation_type: Activation) void {
-        c.JPC_BodyInterface_SetPosition(@as(*c.JPC_BodyInterface, @ptrCast(body_iface)), body_id.toJpc(), &in_position, @intFromEnum(in_activation_type));
+        c.JPC_BodyInterface_SetPosition(@as(*c.JPC_BodyInterface, @ptrCast(body_iface)), body_id.toJpc(), &in_position, @backingInt(in_activation_type));
     }
 
     pub fn getCenterOfMassPosition(body_iface: *const BodyInterface, body_id: BodyId) [3]Real {
@@ -1925,7 +1928,7 @@ pub const BodyInterface = opaque {
     }
 
     pub fn setRotation(body_iface: *BodyInterface, body_id: BodyId, in_rotation: [4]f32, in_activation_type: Activation) void {
-        c.JPC_BodyInterface_SetRotation(@as(*c.JPC_BodyInterface, @ptrCast(body_iface)), body_id.toJpc(), &in_rotation, @intFromEnum(in_activation_type));
+        c.JPC_BodyInterface_SetRotation(@as(*c.JPC_BodyInterface, @ptrCast(body_iface)), body_id.toJpc(), &in_rotation, @backingInt(in_activation_type));
     }
 
     pub fn setPositionRotationAndVelocity(
@@ -2008,20 +2011,20 @@ pub const BodyInterface = opaque {
     }
 
     pub fn getMotionType(body_iface: *const BodyInterface, body_id: BodyId) MotionType {
-        return @as(MotionType, @enumFromInt(
+        return @as(MotionType, @fromBackingInt(@intCast(
             c.JPC_BodyInterface_GetMotionType(
                 @ptrCast(body_iface),
                 body_id.toJpc(),
             ),
-        ));
+        )));
     }
 
     pub fn setMotionType(body_iface: *BodyInterface, body_id: BodyId, in_motion_type: MotionType, in_activation_type: Activation) void {
         return c.JPC_BodyInterface_SetMotionType(
             @as(*c.JPC_BodyInterface, @ptrCast(body_iface)),
             body_id.toJpc(),
-            @intFromEnum(in_motion_type),
-            @intFromEnum(in_activation_type),
+            @backingInt(in_motion_type),
+            @backingInt(in_activation_type),
         );
     }
 
@@ -2096,7 +2099,7 @@ pub const Body = extern struct {
     flags: u8,
 
     pub fn getId(body: *const Body) BodyId {
-        return @enumFromInt(c.JPC_Body_GetID(@as(*const c.JPC_Body, @ptrCast(body))).id);
+        return @fromBackingInt(@intCast(c.JPC_Body_GetID(@as(*const c.JPC_Body, @ptrCast(body))).id));
     }
 
     pub fn isActive(body: *const Body) bool {
@@ -2123,10 +2126,10 @@ pub const Body = extern struct {
     }
 
     pub fn getMotionType(body: *const Body) MotionType {
-        return @as(MotionType, @enumFromInt(c.JPC_Body_GetMotionType(@as(*const c.JPC_Body, @ptrCast(body)))));
+        return @as(MotionType, @fromBackingInt(@intCast(c.JPC_Body_GetMotionType(@as(*const c.JPC_Body, @ptrCast(body))))));
     }
     pub fn setMotionType(body: *Body, motion_type: MotionType) void {
-        return c.JPC_Body_SetMotionType(@as(*c.JPC_Body, @ptrCast(body)), @intFromEnum(motion_type));
+        return c.JPC_Body_SetMotionType(@as(*c.JPC_Body, @ptrCast(body)), @backingInt(motion_type));
     }
 
     pub fn getBroadPhaseLayer(body: *const Body) BroadPhaseLayer {
@@ -2424,7 +2427,7 @@ pub const Character = opaque {
     pub fn addToPhysicsSystem(character: *Character, args: struct { activation: Activation = .activate, lock_bodies: bool = true }) void {
         c.JPC_Character_AddToPhysicsSystem(
             @as(*c.JPC_Character, @ptrCast(character)),
-            @intFromEnum(args.activation),
+            @backingInt(args.activation),
             args.lock_bodies,
         );
     }
@@ -2549,7 +2552,7 @@ pub const CharacterVirtual = opaque {
         return velocity;
     }
     pub fn getGroundState(character: *CharacterVirtual) CharacterGroundState {
-        return @enumFromInt(c.JPC_CharacterVirtual_GetGroundState(@as(*c.JPC_CharacterVirtual, @ptrCast(character))));
+        return @fromBackingInt(@intCast(c.JPC_CharacterVirtual_GetGroundState(@as(*c.JPC_CharacterVirtual, @ptrCast(character)))));
     }
 
     pub fn getPosition(character: *const CharacterVirtual) [3]Real {
@@ -2614,9 +2617,9 @@ pub const MotionProperties = extern struct {
     reserved: [53 + c.JPC_ENABLE_ASSERTS * 3 + c.JPC_DOUBLE_PRECISION * 24]u8 align(4 + 4 * c.JPC_DOUBLE_PRECISION),
 
     pub fn getMotionQuality(motion: *const MotionProperties) MotionQuality {
-        return @as(MotionQuality, @enumFromInt(c.JPC_MotionProperties_GetMotionQuality(
+        return @as(MotionQuality, @fromBackingInt(@intCast(c.JPC_MotionProperties_GetMotionQuality(
             @as(*const c.JPC_MotionProperties, @ptrCast(motion)),
-        )));
+        ))));
     }
 
     pub fn getLinearVelocity(motion: *const MotionProperties) [3]f32 {
@@ -2717,7 +2720,7 @@ pub const MotionProperties = extern struct {
     ) void {
         c.JPC_MotionProperties_SetMassProperties(
             @as(*c.JPC_MotionProperties, @ptrCast(motion)),
-            @intFromEnum(allowed_DOFs),
+            @backingInt(allowed_DOFs),
             @as(*const c.JPC_MassProperties, @ptrCast(&mass_properties)),
         );
     }
@@ -3433,14 +3436,14 @@ pub const Shape = opaque {
     pub fn getType(shape: *const Shape) Type {
         return @as(
             Type,
-            @enumFromInt(c.JPC_Shape_GetType(@ptrCast(shape))),
+            @fromBackingInt(@intCast(c.JPC_Shape_GetType(@ptrCast(shape)))),
         );
     }
 
     pub fn getSubType(shape: *const Shape) SubType {
         return @as(
             SubType,
-            @enumFromInt(c.JPC_Shape_GetSubType(@ptrCast(shape))),
+            @fromBackingInt(@intCast(c.JPC_Shape_GetSubType(@ptrCast(shape)))),
         );
     }
 
@@ -3682,7 +3685,7 @@ pub const FixedConstraintSettings = opaque {
     pub fn setSpace(settings: *FixedConstraintSettings, space: Constraint.Space) void {
         c.JPC_FixedConstraintSettings_SetSpace(
             @as(*c.JPC_FixedConstraintSettings, @ptrCast(settings)),
-            @intFromEnum(space),
+            @backingInt(space),
         );
     }
 
@@ -3750,11 +3753,11 @@ pub const Constraint = opaque {
     }
 
     pub fn getType(constraint: *const Constraint) Type {
-        return @enumFromInt(c.JPC_Constraint_GetType(@ptrCast(constraint)));
+        return @fromBackingInt(@intCast(c.JPC_Constraint_GetType(@ptrCast(constraint))));
     }
 
     pub fn getSubType(constraint: *const Constraint) SubType {
-        return @enumFromInt(c.JPC_Constraint_GetSubType(@ptrCast(constraint)));
+        return @fromBackingInt(@intCast(c.JPC_Constraint_GetSubType(@ptrCast(constraint))));
     }
 
     pub fn getUserData(constraint: *const Constraint) u64 {
@@ -3771,8 +3774,8 @@ pub const Constraint = opaque {
 //
 //--------------------------------------------------------------------------------------------------
 fn zphysicsAlloc(size: usize) callconv(.c) ?*anyopaque {
-    state.?.mem_mutex.lock();
-    defer state.?.mem_mutex.unlock();
+    state.?.mem_mutex.lockUncancelable(state.?.io);
+    defer state.?.mem_mutex.unlock(state.?.io);
 
     const ptr = state.?.mem_allocator.rawAlloc(
         size,
@@ -3790,8 +3793,8 @@ fn zphysicsAlloc(size: usize) callconv(.c) ?*anyopaque {
 }
 
 fn zphysicsRealloc(maybe_ptr: ?*anyopaque, reported_old_size: usize, new_size: usize) callconv(.c) ?*anyopaque {
-    state.?.mem_mutex.lock();
-    defer state.?.mem_mutex.unlock();
+    state.?.mem_mutex.lockUncancelable(state.?.io);
+    defer state.?.mem_mutex.unlock(state.?.io);
 
     const old_size = if (maybe_ptr != null) reported_old_size else 0;
 
@@ -3816,8 +3819,8 @@ fn zphysicsRealloc(maybe_ptr: ?*anyopaque, reported_old_size: usize, new_size: u
 }
 
 fn zphysicsAlignedAlloc(size: usize, alignment: usize) callconv(.c) ?*anyopaque {
-    state.?.mem_mutex.lock();
-    defer state.?.mem_mutex.unlock();
+    state.?.mem_mutex.lockUncancelable(state.?.io);
+    defer state.?.mem_mutex.unlock(state.?.io);
 
     const ptr = state.?.mem_allocator.rawAlloc(
         size,
@@ -3836,8 +3839,8 @@ fn zphysicsAlignedAlloc(size: usize, alignment: usize) callconv(.c) ?*anyopaque 
 
 fn zphysicsFree(maybe_ptr: ?*anyopaque) callconv(.c) void {
     if (maybe_ptr) |ptr| {
-        state.?.mem_mutex.lock();
-        defer state.?.mem_mutex.unlock();
+        state.?.mem_mutex.lockUncancelable(state.?.io);
+        defer state.?.mem_mutex.unlock(state.?.io);
 
         const info = state.?.mem_allocations.fetchRemove(@intFromPtr(ptr)).?.value;
 
@@ -3858,7 +3861,7 @@ fn zphysicsFree(maybe_ptr: ?*anyopaque) callconv(.c) void {
 const expect = std.testing.expect;
 
 test {
-    std.testing.refAllDeclsRecursive(@This());
+    std.testing.refAllDecls(@This());
 }
 
 extern fn JoltCTest_Basic1() u32;
@@ -3886,7 +3889,7 @@ test "jolt_c.serialization" {
 }
 
 test "zphysics.BodyCreationSettings" {
-    try init(std.testing.allocator, .{});
+    try init(std.testing.allocator, std.testing.io, .{});
     defer deinit();
 
     const approxEql = std.math.approxEqAbs;
@@ -3944,7 +3947,7 @@ test "zphysics.BodyCreationSettings" {
 }
 
 test "zphysics.basic" {
-    try init(std.testing.allocator, .{});
+    try init(std.testing.allocator, std.testing.io, .{});
     defer deinit();
 
     const my_broad_phase_layer_interface = test_cb1.MyBroadphaseLayerInterface.init();
@@ -4057,7 +4060,7 @@ test "zphysics.basic" {
 }
 
 test "zphysics.shape.sphere" {
-    try init(std.testing.allocator, .{});
+    try init(std.testing.allocator, std.testing.io, .{});
     defer deinit();
 
     const my_broad_phase_layer_interface = test_cb1.MyBroadphaseLayerInterface.init();
@@ -4098,7 +4101,7 @@ test "zphysics.shape.sphere" {
 }
 
 test "zphysics.shape.capsule" {
-    try init(std.testing.allocator, .{});
+    try init(std.testing.allocator, std.testing.io, .{});
     defer deinit();
 
     const my_broad_phase_layer_interface = test_cb1.MyBroadphaseLayerInterface.init();
@@ -4137,7 +4140,7 @@ test "zphysics.shape.capsule" {
 }
 
 test "zphysics.shape.taperedcapsule" {
-    try init(std.testing.allocator, .{});
+    try init(std.testing.allocator, std.testing.io, .{});
     defer deinit();
 
     const my_broad_phase_layer_interface = test_cb1.MyBroadphaseLayerInterface.init();
@@ -4177,7 +4180,7 @@ test "zphysics.shape.taperedcapsule" {
 }
 
 test "zphysics.shape.cylinder" {
-    try init(std.testing.allocator, .{});
+    try init(std.testing.allocator, std.testing.io, .{});
     defer deinit();
 
     const my_broad_phase_layer_interface = test_cb1.MyBroadphaseLayerInterface.init();
@@ -4219,7 +4222,7 @@ test "zphysics.shape.cylinder" {
 }
 
 test "zphysics.shape.convexhull" {
-    try init(std.testing.allocator, .{});
+    try init(std.testing.allocator, std.testing.io, .{});
     defer deinit();
 
     const my_broad_phase_layer_interface = test_cb1.MyBroadphaseLayerInterface.init();
@@ -4254,7 +4257,7 @@ test "zphysics.shape.convexhull" {
 }
 
 test "zphysics.shape.heightfield" {
-    try init(std.testing.allocator, .{});
+    try init(std.testing.allocator, std.testing.io, .{});
     defer deinit();
 
     const my_broad_phase_layer_interface = test_cb1.MyBroadphaseLayerInterface.init();
@@ -4301,7 +4304,7 @@ test "zphysics.shape.heightfield" {
 }
 
 test "zphysics.shape.meshshape" {
-    try init(std.testing.allocator, .{});
+    try init(std.testing.allocator, std.testing.io, .{});
     defer deinit();
 
     const my_broad_phase_layer_interface = test_cb1.MyBroadphaseLayerInterface.init();
@@ -4339,7 +4342,7 @@ test "zphysics.shape.meshshape" {
 }
 
 test "zphysics.body.basic" {
-    try init(std.testing.allocator, .{});
+    try init(std.testing.allocator, std.testing.io, .{});
     defer deinit();
 
     const my_broad_phase_layer_interface = test_cb1.MyBroadphaseLayerInterface.init();
@@ -4521,7 +4524,7 @@ test "zphysics.body.basic" {
 }
 
 test "zphysics.body.getBodiesUnsafe_after_destroy" {
-    try init(std.testing.allocator, .{});
+    try init(std.testing.allocator, std.testing.io, .{});
     defer deinit();
 
     const my_broad_phase_layer_interface = test_cb1.MyBroadphaseLayerInterface.init();
@@ -4532,12 +4535,7 @@ test "zphysics.body.getBodiesUnsafe_after_destroy" {
         @as(*const BroadPhaseLayerInterface, @ptrCast(&my_broad_phase_layer_interface)),
         @as(*const ObjectVsBroadPhaseLayerFilter, @ptrCast(&my_broad_phase_should_collide)),
         @as(*const ObjectLayerPairFilter, @ptrCast(&my_object_should_collide)),
-        .{ 
-            .max_bodies = 1024,
-            .num_body_mutexes = 0, 
-            .max_body_pairs = 1024, 
-            .max_contact_constraints = 1024 
-        },
+        .{ .max_bodies = 1024, .num_body_mutexes = 0, .max_body_pairs = 1024, .max_contact_constraints = 1024 },
     );
     defer physics_system.destroy();
 
@@ -4564,7 +4562,7 @@ test "zphysics.body.getBodiesUnsafe_after_destroy" {
 
     body_interface.removeBody(b1);
     body_interface.destroyBody(b1);
-    
+
     try expect(physics_system.getNumBodies() == 2);
 
     const all_bodies = physics_system.getBodiesMutUnsafe();
@@ -4575,7 +4573,7 @@ test "zphysics.body.getBodiesUnsafe_after_destroy" {
 }
 
 test "zphysics.body.motion" {
-    try init(std.testing.allocator, .{});   
+    try init(std.testing.allocator, std.testing.io, .{});
     defer deinit();
 
     const my_broad_phase_layer_interface = test_cb1.MyBroadphaseLayerInterface.init();
@@ -4665,7 +4663,7 @@ test "zphysics.body.motion" {
 test "zphysics.debugrenderer" {
     if (!debug_renderer_enabled) return;
 
-    try init(std.testing.allocator, .{});
+    try init(std.testing.allocator, std.testing.io, .{});
     defer deinit();
 
     var my_debug_renderer = test_cb1.MyDebugRenderer{};
@@ -4717,7 +4715,7 @@ test "zphysics.debugrenderer" {
 }
 
 test "zphysics.serialization" {
-    try init(std.testing.allocator, .{});
+    try init(std.testing.allocator, std.testing.io, .{});
     defer deinit();
 
     const half_extents: [3]f32 = .{ 1.0, 2.0, 3.0 };
