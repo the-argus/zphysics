@@ -370,6 +370,48 @@ pub const ObjectLayerFilter = extern struct {
     }
 };
 
+pub const CustomCollisionCollector = extern struct {
+    __v: *const VTable,
+
+    const VTable = extern struct {
+        __header: VTableHeader = .{},
+
+        reset: *const fn (self: *CustomCollisionCollector) callconv(.c) void,
+        onBody: *const fn (self: *CustomCollisionCollector, body: *const Body) callconv(.c) void,
+        onBodyEnd: *const fn (self: *CustomCollisionCollector) callconv(.c) void,
+        setUserData: *const fn (self: *CustomCollisionCollector, user_data: u64) callconv(.c) void,
+        addHit: *const fn (self: *CustomCollisionCollector, result: *const anyopaque) callconv(.c) void,
+    };
+
+    pub fn init(comptime T: type) CustomCollisionCollector {
+        return .{ .__v = initInterface(T, VTable) };
+    }
+
+    pub fn reset(self: *CustomCollisionCollector) void {
+        self.__v.reset(self);
+    }
+
+    pub fn onBody(self: *CustomCollisionCollector, body: *const Body) void {
+        self.__v.onBody(self, body);
+    }
+
+    pub fn onBodyEnd(self: *CustomCollisionCollector) void {
+        self.__v.onBodyEnd(self);
+    }
+
+    pub fn setUserData(self: *CustomCollisionCollector, user_data: u64) void {
+        self.__v.setUserData(self, user_data);
+    }
+
+    pub fn addHit(self: *CustomCollisionCollector, result: *const anyopaque) void {
+        self.__v.addHit(self, result);
+    }
+
+    comptime {
+        assert(@sizeOf(VTable) == @sizeOf(c.JPC_CollisionCollectorVTable));
+    }
+};
+
 pub const PhysicsStepListenerContext = extern struct {
     delta_time: f32,
     is_first_step: bool,
@@ -720,6 +762,30 @@ pub const CollideShapeResult = extern struct {
     }
 };
 
+pub const ShapeCastResult = extern struct {
+    base: CollideShapeResult,
+    fraction: f32,
+    is_back_face_hit: bool,
+
+    comptime {
+        assert(@sizeOf(ShapeCastResult) == @sizeOf(c.JPC_ShapeCastResult));
+        assert(@offsetOf(ShapeCastResult, "base") == @offsetOf(c.JPC_ShapeCastResult, "base"));
+        assert(@offsetOf(ShapeCastResult, "fraction") == @offsetOf(c.JPC_ShapeCastResult, "fraction"));
+        assert(@offsetOf(ShapeCastResult, "is_back_face_hit") == @offsetOf(c.JPC_ShapeCastResult, "is_back_face_hit"));
+    }
+};
+
+pub const CollidePointResult = extern struct {
+    body_id: BodyId,
+    sub_shape_id_2: SubShapeId,
+
+    comptime {
+        assert(@sizeOf(CollidePointResult) == @sizeOf(c.JPC_CollidePointResult));
+        assert(@offsetOf(CollidePointResult, "body_id") == @offsetOf(c.JPC_CollidePointResult, "body_id"));
+        assert(@offsetOf(CollidePointResult, "sub_shape_id_2") == @offsetOf(c.JPC_CollidePointResult, "sub_shape_id_2"));
+    }
+};
+
 pub const ContactManifold = extern struct {
     base_offset: [4]Real align(rvec_align), // 4th element is ignored; world space
     normal: [4]f32 align(16), // 4th element is ignored; world space
@@ -938,6 +1004,32 @@ pub const CharacterVirtualSettings = extern struct {
     }
 };
 
+pub const ShapeCast = extern struct {
+    shape: *const Shape,
+    scale: [3]f32 align(16),
+    center_of_mass_start: [16]f32 align(16),
+    direction: [3]f32 align(16),
+    shape_world_bounds: AABox, // cached
+
+    pub fn getPointOnRay(self: *const ShapeCast, fraction: f32) [3]f32 {
+        return .{
+            // this is the first three elements of the last column (12, 13, 14)
+            // because jolt matrices are stored columnwise
+            self.center_of_mass_start[12] + self.direction[0] * fraction,
+            self.center_of_mass_start[13] + self.direction[1] * fraction,
+            self.center_of_mass_start[14] + self.direction[2] * fraction,
+        };
+    }
+    comptime {
+        assert(@sizeOf(ShapeCast) == @sizeOf(c.JPC_ShapeCast));
+        assert(@offsetOf(ShapeCast, "shape") == @offsetOf(c.JPC_ShapeCast, "shape"));
+        assert(@offsetOf(ShapeCast, "scale") == @offsetOf(c.JPC_ShapeCast, "scale"));
+        assert(@offsetOf(ShapeCast, "center_of_mass_start") == @offsetOf(c.JPC_ShapeCast, "center_of_mass_start"));
+        assert(@offsetOf(ShapeCast, "direction") == @offsetOf(c.JPC_ShapeCast, "direction"));
+        assert(@offsetOf(ShapeCast, "shape_world_bounds") == @offsetOf(c.JPC_ShapeCast, "shape_world_bounds"));
+    }
+};
+
 pub const RayCast = extern struct {
     origin: [4]f32 align(16), // 4th element is ignored
     direction: [4]f32 align(16), // 4th element is ignored
@@ -997,6 +1089,16 @@ pub const BackFaceMode = enum(c.JPC_BackFaceMode) {
 pub const BodyType = enum(c.JPC_BodyType) {
     rigid_body = c.JPC_BODY_TYPE_RIGID_BODY,
     soft_body = c.JPC_BODY_TYPE_SOFT_BODY,
+};
+
+pub const ActiveEdgeMode = enum(c.JPC_ActiveEdgeMode) {
+    only_with_active = c.JPC_ACTIVE_EDGE_MODE_COLLIDE_ONLY_WITH_ACTIVE,
+    collide_with_all = c.JPC_ACTIVE_EDGE_MODE_COLLIDE_WITH_ALL,
+};
+
+pub const CollectFacesMode = enum(c.JPC_CollectFacesMode) {
+    collect_faces = c.JPC_COLLECT_FACES_MODE_COLLECT_FACES,
+    no_faces = c.JPC_COLLECT_FACES_MODE_NO_FACES,
 };
 
 pub const RayCastSettings = extern struct {
@@ -2796,6 +2898,199 @@ pub const MotionProperties = extern struct {
 };
 //--------------------------------------------------------------------------------------------------
 //
+// TransformedShape
+//
+//--------------------------------------------------------------------------------------------------
+pub const TransformedShape = struct {
+    shape_position_com: [4]Real align(rvec_align),
+    shape_rotation: [4]f32 align(16),
+    shape: *const Shape,
+    shape_scale: [3]f32 = .{ 1, 1, 1 },
+    body_id: BodyId,
+    sub_shape_id_creator: SubShapeIDCreator,
+
+    // TODO: define TransformedShape member functions
+
+    comptime {
+        assert(@sizeOf(TransformedShape) == @sizeOf(c.JPC_TransformedShape));
+        assert(@offsetOf(TransformedShape, "shape_position_com") == @offsetOf(c.JPC_TransformedShape, "shape_position_com"));
+        assert(@offsetOf(TransformedShape, "shape_rotation") == @offsetOf(c.JPC_TransformedShape, "shape_rotation"));
+        assert(@offsetOf(TransformedShape, "shape") == @offsetOf(c.JPC_TransformedShape, "shape"));
+        assert(@offsetOf(TransformedShape, "shape_scale") == @offsetOf(c.JPC_TransformedShape, "shape_scale"));
+        assert(@offsetOf(TransformedShape, "body_id") == @offsetOf(c.JPC_TransformedShape, "body_id"));
+        assert(@offsetOf(TransformedShape, "sub_shape_id_creator") == @offsetOf(c.JPC_TransformedShape, "sub_shape_id_creator"));
+    }
+};
+
+//--------------------------------------------------------------------------------------------------
+//
+// CollisionCollector (CastRayCollector, CastShapeCollector, CollidePointCollector, etc.)
+//
+//--------------------------------------------------------------------------------------------------
+fn CollisionCollector(comptime name: []const u8, comptime CollisionType: type, comptime C_CollisionType: type) type {
+    return opaque {
+        pub fn create(comptime add_hit_fn: *const fn (user_data: ?*anyopaque, result: *const CollisionType) callconv(.c) void, user_data: ?*anyopaque) *@This() {
+            const cstyle = struct {
+                pub fn cStyleImpl(user_data_c: ?*anyopaque, result_c: [*c]const C_CollisionType) callconv(.c) void {
+                    add_hit_fn(user_data_c, @ptrCast(result_c));
+                }
+            };
+            return @ptrCast(@field(c, "JPC_" ++ name ++ "_Create")(&cstyle.cStyleImpl, user_data));
+        }
+
+        pub fn setContext(self: *@This(), context: *const TransformedShape) void {
+            @field(c, "JPC_" ++ name ++ "_SetContext")(@ptrCast(self), @ptrCast(context));
+        }
+
+        pub fn getContext(self: *const @This()) *const TransformedShape {
+            return @ptrCast(@field(c, "JPC_" ++ name ++ "_GetContext")(@ptrCast(self)));
+        }
+
+        pub fn updateEarlyOutFraction(self: *@This(), fraction: f32) void {
+            @field(c, "JPC_" ++ name ++ "_UpdateEarlyOutFraction")(@ptrCast(self), fraction);
+        }
+
+        pub fn resetEarlyOutFractionDefault(self: *@This()) void {
+            @field(c, "JPC_" ++ name ++ "_ResetEarlyOutFractionDefault")(@ptrCast(self));
+        }
+
+        pub fn resetEarlyOutFraction(self: *@This(), fraction: f32) void {
+            @field(c, "JPC_" ++ name ++ "_ResetEarlyOutFraction")(@ptrCast(self), fraction);
+        }
+
+        pub fn forceEarlyOut(self: *@This()) void {
+            @field(c, "JPC_" ++ name ++ "_ForceEarlyOut")(@ptrCast(self));
+        }
+
+        pub fn shouldEarlyOut(self: *const @This()) bool {
+            return @field(c, "JPC_" ++ name ++ "_ShouldEarlyOut")(@ptrCast(self));
+        }
+
+        pub fn getEarlyOutFraction(self: *const @This()) f32 {
+            return @field(c, "JPC_" ++ name ++ "_GetEarlyOutFraction")(@ptrCast(self));
+        }
+
+        pub fn getPositiveEarlyOutFraction(self: *const @This()) f32 {
+            return @field(c, "JPC_" ++ name ++ "_GetPositiveEarlyOutFraction")(@ptrCast(self));
+        }
+
+        pub fn reset(self: *@This()) void {
+            @field(c, "JPC_" ++ name ++ "_Reset")(@ptrCast(self));
+        }
+
+        pub fn onBody(self: *@This(), body: *const Body) void {
+            @field(c, "JPC_" ++ name ++ "_OnBody")(@ptrCast(self), @ptrCast(body));
+        }
+
+        pub fn onBodyEnd(self: *@This()) void {
+            @field(c, "JPC_" ++ name ++ "_OnBodyEnd")(@ptrCast(self));
+        }
+
+        pub fn setUserData(self: *@This(), userData: u64) void {
+            @field(c, "JPC_" ++ name ++ "_SetUserData")(@ptrCast(self), userData);
+        }
+
+        pub fn addHit(self: *@This(), result: *const CollisionType) void {
+            @field(c, "JPC_" ++ name ++ "_AddHit")(@ptrCast(self), @ptrCast(result));
+        }
+
+        pub fn deinit(self: *@This()) void {
+            @field(c, "JPC_" ++ name ++ "_Destroy")(@ptrCast(self));
+        }
+    };
+}
+
+pub const CastRayCollector = CollisionCollector("CastRayCollector", RayCastResult, c.JPC_RayCastResult);
+pub const CastShapeCollector = CollisionCollector("CastShapeCollector", ShapeCastResult, c.JPC_ShapeCastResult);
+pub const CollidePointCollector = CollisionCollector("CollidePointCollector", CollidePointResult, c.JPC_CollidePointResult);
+pub const CollideShapeCollector = CollisionCollector("CollideShapeCollector", CollideShapeResult, c.JPC_CollideShapeResult);
+pub const TransformedShapeCollector = CollisionCollector("TransformedShapeCollector", TransformedShape, c.JPC_TransformedShape);
+
+//--------------------------------------------------------------------------------------------------
+//
+// CollideSettingsBase
+//
+//--------------------------------------------------------------------------------------------------
+pub const CollideSettingsBase = extern struct {
+    active_edge_mode: ActiveEdgeMode,
+    collect_faces_mode: CollectFacesMode,
+    collision_tolerance: f32,
+    penetration_tolerance: f32,
+    active_edge_movement_direction: [3]f32 align(16),
+
+    comptime {
+        assert(@sizeOf(CollideSettingsBase) == @sizeOf(c.JPC_CollideSettingsBase));
+        assert(@offsetOf(CollideSettingsBase, "active_edge_mode") == @offsetOf(c.JPC_CollideSettingsBase, "active_edge_mode"));
+        assert(@offsetOf(CollideSettingsBase, "collect_faces_mode") == @offsetOf(c.JPC_CollideSettingsBase, "collect_faces_mode"));
+        assert(@offsetOf(CollideSettingsBase, "collision_tolerance") == @offsetOf(c.JPC_CollideSettingsBase, "collision_tolerance"));
+        assert(@offsetOf(CollideSettingsBase, "penetration_tolerance") == @offsetOf(c.JPC_CollideSettingsBase, "penetration_tolerance"));
+        assert(@offsetOf(CollideSettingsBase, "active_edge_movement_direction") == @offsetOf(c.JPC_CollideSettingsBase, "active_edge_movement_direction"));
+    }
+
+    /// use this because a zero initialized CollideSettingsBase has weird defaults
+    pub fn init() CollideSettingsBase {
+        // this is the second time we have had to copy the struct to go from C++ -> C -> Zig...
+        var initted = c.JPC_CollideSettingsBase_CreateDefault();
+        const as_this: *@This() = @ptrCast(&initted);
+        return as_this.*;
+    }
+};
+//--------------------------------------------------------------------------------------------------
+//
+// ShapeCastSettings
+//
+//--------------------------------------------------------------------------------------------------
+pub const ShapeCastSettings = extern struct {
+    base: CollideSettingsBase,
+    back_face_mode_triangles: BackFaceMode,
+    back_face_mode_convex: BackFaceMode,
+    use_shrunken_shape_and_convex_radius: bool,
+    return_deepest_point: bool,
+
+    comptime {
+        assert(@sizeOf(ShapeCastSettings) == @sizeOf(c.JPC_ShapeCastSettings));
+        assert(@offsetOf(ShapeCastSettings, "base") == @offsetOf(c.JPC_ShapeCastSettings, "base"));
+        assert(@offsetOf(ShapeCastSettings, "back_face_mode_triangles") == @offsetOf(c.JPC_ShapeCastSettings, "back_face_mode_triangles"));
+        assert(@offsetOf(ShapeCastSettings, "back_face_mode_convex") == @offsetOf(c.JPC_ShapeCastSettings, "back_face_mode_convex"));
+        assert(@offsetOf(ShapeCastSettings, "use_shrunken_shape_and_convex_radius") == @offsetOf(c.JPC_ShapeCastSettings, "use_shrunken_shape_and_convex_radius"));
+        assert(@offsetOf(ShapeCastSettings, "return_deepest_point") == @offsetOf(c.JPC_ShapeCastSettings, "return_deepest_point"));
+    }
+
+    /// use this because a zero initialized ShapeCastSettings has weird defaults
+    pub fn init() ShapeCastSettings {
+        // this is the second time we have had to copy the struct to go from C++ -> C -> Zig...
+        var initted = c.JPC_ShapeCastSettings_CreateDefault();
+        const as_this: *@This() = @ptrCast(&initted);
+        return as_this.*;
+    }
+};
+//--------------------------------------------------------------------------------------------------
+//
+// CollideShapeSettings
+//
+//--------------------------------------------------------------------------------------------------
+pub const CollideShapeSettings = extern struct {
+    base: CollideSettingsBase,
+    max_separation_distance: f32,
+    back_face_mode: BackFaceMode,
+
+    comptime {
+        assert(@sizeOf(CollideShapeSettings) == @sizeOf(c.JPC_CollideShapeSettings));
+        assert(@offsetOf(CollideShapeSettings, "base") == @offsetOf(c.JPC_CollideShapeSettings, "base"));
+        assert(@offsetOf(CollideShapeSettings, "max_separation_distance") == @offsetOf(c.JPC_CollideShapeSettings, "max_separation_distance"));
+        assert(@offsetOf(CollideShapeSettings, "back_face_mode") == @offsetOf(c.JPC_CollideShapeSettings, "back_face_mode"));
+    }
+
+    /// use this because a zero initialized CollideShapeSettings has weird defaults
+    pub fn init() CollideShapeSettings {
+        // this is the second time we have had to copy the struct to go from C++ -> C -> Zig...
+        var initted = c.JPC_CollideShapeSettings_CreateDefault();
+        const as_this: *@This() = @ptrCast(&initted);
+        return as_this.*;
+    }
+};
+//--------------------------------------------------------------------------------------------------
+//
 // ShapeSettings
 //
 //--------------------------------------------------------------------------------------------------
@@ -3764,6 +4059,90 @@ pub const Constraint = opaque {
 
     pub fn setUserData(constraint: *Constraint, user_data: u64) void {
         return c.JPC_Constraint_SetUserData(@ptrCast(constraint), user_data);
+    }
+};
+
+//--------------------------------------------------------------------------------------------------
+//
+// CollisionDispatch
+//
+//--------------------------------------------------------------------------------------------------
+// this just contains static functions so it is a glorified namespace. this is also true in jolt itself
+pub const CollisionDispatch = opaque {
+    pub fn collideShapeVsShape(
+        in_shape_1: *const Shape,
+        in_shape_2: *const Shape,
+        in_scale_1: [3]f32,
+        in_scale_2: [3]f32,
+        in_center_of_mass_transform_1: [16]f32,
+        in_center_of_mass_transform_2: [16]f32,
+        in_subshape_id_creator_1: *const SubShapeIDCreator,
+        in_subshape_id_creator_2: *const SubShapeIDCreator,
+        collide_shape_settings: *const CollideShapeSettings,
+        collector: *CollideShapeCollector,
+        shape_filter: ?*const ShapeFilter,
+    ) void {
+        c.JPC_CollisionDispatch_CollideShapeVsShape(
+            @ptrCast(in_shape_1),
+            @ptrCast(in_shape_2),
+            @ptrCast(&in_scale_1),
+            @ptrCast(&in_scale_2),
+            @ptrCast(&in_center_of_mass_transform_1),
+            @ptrCast(&in_center_of_mass_transform_2),
+            @ptrCast(in_subshape_id_creator_1),
+            @ptrCast(in_subshape_id_creator_2),
+            @ptrCast(collide_shape_settings),
+            @ptrCast(collector),
+            @ptrCast(shape_filter),
+        );
+    }
+
+    pub fn castShapeVsShapeLocalSpace(
+        shape_cast_local: *const ShapeCast,
+        shape_cast_settings: *const ShapeCastSettings,
+        shape: *const Shape,
+        scale: [3]f32,
+        shape_filter: *const ShapeFilter,
+        center_of_mass_transform: [16]f32,
+        subshape_id_creator_1: *const SubShapeIDCreator,
+        subshape_id_creator_2: *const SubShapeIDCreator,
+        collector: *CastShapeCollector,
+    ) void {
+        c.JPC_CollisionDispatch_CastShapeVsShapeLocalSpace(
+            @ptrCast(shape_cast_local),
+            @ptrCast(shape_cast_settings),
+            @ptrCast(shape),
+            @ptrCast(&scale),
+            @ptrCast(shape_filter),
+            @ptrCast(&center_of_mass_transform),
+            @ptrCast(subshape_id_creator_1),
+            @ptrCast(subshape_id_creator_2),
+            @ptrCast(collector),
+        );
+    }
+
+    pub fn castShapeVsShapeWorldSpace(
+        shape_cast_world: *const ShapeCast,
+        shape_cast_settings: *const ShapeCastSettings,
+        shape: *const Shape,
+        scale: [3]f32,
+        shape_filter: *const ShapeFilter,
+        center_of_mass_transform: [16]f32,
+        subshape_id_creator_1: *const SubShapeIDCreator,
+        subshape_id_creator_2: *const SubShapeIDCreator,
+        collector: *CastShapeCollector,
+    ) void {
+        c.JPC_CollisionDispatch_CastShapeVsShapeWorldSpace(
+            @ptrCast(shape_cast_world),
+            @ptrCast(shape_cast_settings),
+            @ptrCast(shape),
+            @ptrCast(&scale),
+            @ptrCast(shape_filter),
+            @ptrCast(&center_of_mass_transform),
+            @ptrCast(subshape_id_creator_1),
+            @ptrCast(subshape_id_creator_2),
+            @ptrCast(collector),
+        );
     }
 };
 //--------------------------------------------------------------------------------------------------
@@ -4744,6 +5123,88 @@ test "zphysics.serialization" {
         const half_extent_restored = box_shape_restored.getHalfExtent();
         try std.testing.expectEqual(half_extents, half_extent_restored);
     }
+}
+
+test "zphysics.collisiondispatch" {
+    try init(std.testing.allocator, std.testing.io, .{});
+    defer deinit();
+
+    const half_extents: [3]f32 = .{ 1.0, 2.0, 3.0 };
+    const shape_settings = try BoxShapeSettings.create(half_extents);
+    defer shape_settings.asShapeSettings().release();
+
+    const shape_1 = try shape_settings.asShapeSettings().createShape();
+    defer shape_1.release();
+    const shape_2 = try shape_settings.asShapeSettings().createShape();
+    defer shape_2.release();
+
+    const scale = [_]f32{ 1, 1, 1 };
+    const identity_transform = [_]f32{
+        1, 0, 0, 0, //
+        0, 1, 0, 0, //
+        0, 0, 1, 0, //
+        0, 0, 0, 1, //
+    };
+    const transform_1 = identity_transform;
+    const transform_2 = block: {
+        var t = identity_transform;
+        const x = 1;
+        const y = 1;
+        const z = 1;
+        t[12] = x;
+        t[13] = y;
+        t[14] = z;
+        break :block t;
+    };
+    const id_creator_1 = SubShapeIDCreator{};
+    const id_creator_2 = SubShapeIDCreator{};
+
+    const CollectorImpl = struct {
+        allocator: std.mem.Allocator,
+        results: std.ArrayList(CollideShapeResult) = .empty,
+
+        pub fn addHitFn(user_data: ?*anyopaque, result: *const CollideShapeResult) callconv(.c) void {
+            if (user_data == null)
+                return;
+            const self: *@This() = @ptrCast(@alignCast(user_data.?));
+            self.results.append(self.allocator, result.*) catch @panic("OOM");
+        }
+    };
+
+    var collector_impl = CollectorImpl{ .allocator = std.testing.allocator };
+    defer collector_impl.results.deinit(collector_impl.allocator);
+    const collector = CollideShapeCollector.create(&CollectorImpl.addHitFn, @ptrCast(&collector_impl));
+    defer collector.deinit();
+
+    const settings = CollideShapeSettings.init();
+    // these values are from CollideShape.h, the NSDMIs
+    try std.testing.expectEqual(settings.base.active_edge_mode, ActiveEdgeMode.only_with_active);
+    try std.testing.expectEqual(settings.base.collect_faces_mode, CollectFacesMode.no_faces);
+    try std.testing.expectEqual(settings.max_separation_distance, 0.0);
+    try std.testing.expectEqual(settings.back_face_mode, BackFaceMode.ignore_back_faces);
+    try std.testing.expectEqual(settings.base.active_edge_movement_direction, [3]f32{ 0, 0, 0 });
+    // these values are also informed by PhysicsSettings.h
+    try std.testing.expectEqual(settings.base.collision_tolerance, 1.0e-4);
+    try std.testing.expectEqual(settings.base.penetration_tolerance, 1.0e-4);
+
+    CollisionDispatch.collideShapeVsShape(
+        shape_1,
+        shape_2,
+        scale,
+        scale,
+        transform_1,
+        transform_2,
+        &id_creator_1,
+        &id_creator_2,
+        &settings,
+        collector,
+        null,
+    );
+
+    try std.testing.expectEqual(collector_impl.results.items.len, 1);
+
+    const result = collector_impl.results.items[0];
+    try std.testing.expectEqual(result.body2_id, BodyId.invalid);
 }
 
 test {

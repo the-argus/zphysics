@@ -248,6 +248,18 @@ enum {
     JPC_BODY_TYPE_SOFT_BODY = 1,
 };
 
+typedef uint8_t JPC_ActiveEdgeMode;
+enum {
+	JPC_ACTIVE_EDGE_MODE_COLLIDE_ONLY_WITH_ACTIVE = 0,
+	JPC_ACTIVE_EDGE_MODE_COLLIDE_WITH_ALL = 1,
+};
+
+typedef uint8_t JPC_CollectFacesMode;
+enum {
+	JPC_COLLECT_FACES_MODE_COLLECT_FACES = 0,
+	JPC_COLLECT_FACES_MODE_NO_FACES = 1,
+};
+
 #if JPC_DEBUG_RENDERER == 1
 typedef enum JPC_DebugRendererResult {
     JPC_DEBUGRENDERER_SUCCESS,
@@ -372,6 +384,12 @@ typedef struct JPC_PhysicsMaterial  JPC_PhysicsMaterial;
 typedef struct JPC_GroupFilter      JPC_GroupFilter;
 typedef struct JPC_Character        JPC_Character;
 typedef struct JPC_CharacterVirtual JPC_CharacterVirtual;
+
+typedef struct JPC_CastRayCollector JPC_CastRayCollector;
+typedef struct JPC_CastShapeCollector JPC_CastShapeCollector;
+typedef struct JPC_CollidePointCollector JPC_CollidePointCollector;
+typedef struct JPC_CollideShapeCollector JPC_CollideShapeCollector;
+typedef struct JPC_TransformedShapeCollector JPC_TransformedShapeCollector;
 
 #if JPC_DEBUG_RENDERER == 1
 typedef struct JPC_BodyDrawFilter              JPC_BodyDrawFilter;
@@ -612,6 +630,21 @@ typedef struct JPC_CollideShapeResult
     }                        shape2_face;
 } JPC_CollideShapeResult;
 
+// NOTE: Needs to be kept in sync with JPH::ShapeCastResult
+typedef struct JPC_ShapeCastResult
+{
+	JPC_CollideShapeResult base;
+	float                  fraction;							
+	bool                   is_back_face_hit;
+} JPC_ShapeCastResult;
+
+// NOTE: Needs to be kept in sync with JPH::CollidePointResult
+typedef struct JPC_CollidePointResult
+{
+	JPC_BodyID     body_id;
+	JPC_SubShapeID sub_shape_id_2;
+} JPC_CollidePointResult;
+
 // NOTE: Needs to be kept in sync with JPH::TransformedShape
 typedef struct JPC_TransformedShape
 {
@@ -622,6 +655,36 @@ typedef struct JPC_TransformedShape
     JPC_BodyID              body_id;
     JPC_SubShapeIDCreator   sub_shape_id_creator;
 } JPC_TransformedShape;
+
+// create this with JPC_CollideSettingsBase_CreateDefault() because
+// zero-initialization is not sane parameter values
+// NOTE: Needs to be kept in sync with JPH::CollideSettingsBase
+typedef struct JPC_CollideSettingsBase
+{
+	_Alignas(16) JPC_ActiveEdgeMode   active_edge_mode;
+	JPC_CollectFacesMode              collect_faces_mode;
+	float                             collision_tolerance;
+	float                             penetration_tolerance;
+	_Alignas(16) float                active_edge_movement_direction[3];
+} JPC_CollideSettingsBase;
+
+// create this with JPC_ShapeCastSettings_CreateDefault() because
+// zero-initialization is not sane parameter values
+// NOTE: Needs to be kept in sync with JPH::ShapeCastSettings
+typedef struct JPC_ShapeCastSettings {
+	JPC_CollideSettingsBase base;
+	JPC_BackFaceMode back_face_mode_triangles;
+	JPC_BackFaceMode back_face_mode_convex;
+	bool use_shrunken_shape_and_convex_radius;
+	bool return_deepest_point;
+} JPC_ShapeCastSettings;
+
+typedef struct JPC_CollideShapeSettings
+{
+	JPC_CollideSettingsBase base;
+	float max_separation_distance;
+	JPC_BackFaceMode back_face_mode;
+} JPC_CollideShapeSettings;
 
 // NOTE: Needs to be kept in sync with JPH::BodyLockRead
 typedef struct JPC_BodyLockRead
@@ -699,6 +762,16 @@ typedef struct JPC_CharacterVirtual_ExtendedUpdateSettings
     float             walk_stairs_cos_angle_forward_contact;
     alignas(16) float walk_stairs_step_down_extra[4]; // 4th element is ignored;
 } JPC_CharacterVirtual_ExtendedUpdateSettings;
+
+// NOTE: Needs to be kept in sync with JPH::ShapeCast
+typedef struct JPC_ShapeCast
+{
+	const JPC_Shape * shape; // shapecast does not assume ownership of this shape. this cannot be a mesh shape
+	alignas(16) float scale[4]; // scale relative to center of mass. fourth element is ignored
+	alignas(16) float center_of_mass_start[16]; // position and orientation of center of mass of shape
+	alignas(16) float direction[4]; // direction and length of cast. fourth element is ignored
+	JPC_AABox         shape_world_bounds; // this is a cache which is calculated when the JPC_ShapeCast is created
+} JPC_ShapeCast;
 
 #if JPC_DEBUG_RENDERER == 1
 // NOTE: Needs to be kept in sync with JPH::AABox
@@ -1058,6 +1131,20 @@ typedef struct JPC_ContactListenerVTable
     void
     (*OnContactRemoved)(void *in_self, const JPC_SubShapeIDPair *in_sub_shape_pair);
 } JPC_ContactListenerVTable;
+
+typedef struct JPC_CollisionCollectorVTable
+{
+    _JPC_VTABLE_HEADER;
+
+	// all of these functions are optional
+	void (*Reset)(void* in_self);
+	void (*OnBody)(void* in_self, const JPC_Body* in_body);
+	void (*OnBodyEnd)(void* in_self);
+	void (*SetUserData)(void* in_self, uint64_t in_user_data);
+
+	// Required, *cannot* be NULL.
+	void (*AddHit)(void* in_self, const void* in_result);
+} JPC_CollisionCollectorVTable;
 
 #if JPC_DEBUG_RENDERER == 1
 /// Although used similarly to the VTables above, this struct is not pointer-compatible with JPH::DebugRenderer
@@ -2497,6 +2584,139 @@ JPC_CharacterVirtual_GetLinearVelocity(const JPC_CharacterVirtual *in_character,
 
 JPC_API void
 JPC_CharacterVirtual_SetLinearVelocity(JPC_CharacterVirtual *in_character, const float in_linear_velocity[3]);
+
+//--------------------------------------------------------------------------------------------------
+//
+// JPC_CollisionCollector*
+// 
+// because CollisionCollector is templated, we have to wrap each of its template instances
+// (CastRayCollector, CastShapeCollector, etc.) instead of just wrapping the interface.
+// However an instance of JPC_CollisionCollectorVTable can be passed to functions accepting
+// a collision collector, the same as any of these default implementations
+//
+//--------------------------------------------------------------------------------------------------
+
+JPC_API JPC_CastRayCollector*
+JPC_CastRayCollector_Create(void(*add_hit_function)(void* user_data, const JPC_RayCastResult* result), void* user_data);
+JPC_API JPC_CastShapeCollector*
+JPC_CastShapeCollector_Create(void(*add_hit_function)(void* user_data, const JPC_ShapeCastResult* result), void* user_data);
+JPC_API JPC_CollidePointCollector*
+JPC_CollidePointCollector_Create(void(*add_hit_function)(void* user_data, const JPC_CollidePointResult* result), void* user_data);
+JPC_API JPC_CollideShapeCollector*
+JPC_CollideShapeCollector_Create(void(*add_hit_function)(void* user_data, const JPC_CollideShapeResult* result), void* user_data);
+JPC_API JPC_TransformedShapeCollector*
+JPC_TransformedShapeCollector_Create(void(*add_hit_function)(void* user_data, const JPC_TransformedShape* result), void* user_data);
+
+#define _JPC_DEF_UNIFORM_COLLISION_COLLECTOR_MEMBER_FUNCTION(typen, funcn, returntype, ...) \
+    JPC_API returntype typen##_##funcn (typen * in_collector, ##__VA_ARGS__);
+#define _JPC_DEF_UNIFORM_COLLISION_COLLECTOR_CONST_MEMBER_FUNCTION(typen, funcn, returntype, ...) \
+    JPC_API returntype typen##_##funcn (const typen * in_collector, ##__VA_ARGS__);
+
+#define _JPC_DEF_UNIFORM_COLLISION_COLLECTOR_MEMBER_FUNCTION_FOREACH_TYPE(funcn, returntype, ...) \
+    _JPC_DEF_UNIFORM_COLLISION_COLLECTOR_MEMBER_FUNCTION(JPC_CastRayCollector, funcn, returntype, ##__VA_ARGS__)\
+    _JPC_DEF_UNIFORM_COLLISION_COLLECTOR_MEMBER_FUNCTION(JPC_CastShapeCollector, funcn, returntype, ##__VA_ARGS__)\
+    _JPC_DEF_UNIFORM_COLLISION_COLLECTOR_MEMBER_FUNCTION(JPC_CollidePointCollector, funcn, returntype, ##__VA_ARGS__)\
+    _JPC_DEF_UNIFORM_COLLISION_COLLECTOR_MEMBER_FUNCTION(JPC_CollideShapeCollector, funcn, returntype, ##__VA_ARGS__)\
+    _JPC_DEF_UNIFORM_COLLISION_COLLECTOR_MEMBER_FUNCTION(JPC_TransformedShapeCollector, funcn, returntype, ##__VA_ARGS__)
+
+#define _JPC_DEF_UNIFORM_COLLISION_COLLECTOR_CONST_MEMBER_FUNCTION_FOREACH_TYPE(funcn, returntype, ...) \
+    _JPC_DEF_UNIFORM_COLLISION_COLLECTOR_CONST_MEMBER_FUNCTION(JPC_CastRayCollector, funcn, returntype, ##__VA_ARGS__)\
+    _JPC_DEF_UNIFORM_COLLISION_COLLECTOR_CONST_MEMBER_FUNCTION(JPC_CastShapeCollector, funcn, returntype, ##__VA_ARGS__)\
+    _JPC_DEF_UNIFORM_COLLISION_COLLECTOR_CONST_MEMBER_FUNCTION(JPC_CollidePointCollector, funcn, returntype, ##__VA_ARGS__)\
+    _JPC_DEF_UNIFORM_COLLISION_COLLECTOR_CONST_MEMBER_FUNCTION(JPC_CollideShapeCollector, funcn, returntype, ##__VA_ARGS__)\
+    _JPC_DEF_UNIFORM_COLLISION_COLLECTOR_CONST_MEMBER_FUNCTION(JPC_TransformedShapeCollector, funcn, returntype, ##__VA_ARGS__)
+
+_JPC_DEF_UNIFORM_COLLISION_COLLECTOR_MEMBER_FUNCTION_FOREACH_TYPE(Destroy, void);
+
+_JPC_DEF_UNIFORM_COLLISION_COLLECTOR_MEMBER_FUNCTION_FOREACH_TYPE(SetContext, void, const JPC_TransformedShape* in_context);
+
+_JPC_DEF_UNIFORM_COLLISION_COLLECTOR_CONST_MEMBER_FUNCTION_FOREACH_TYPE(GetContext, const JPC_TransformedShape*);
+
+_JPC_DEF_UNIFORM_COLLISION_COLLECTOR_MEMBER_FUNCTION_FOREACH_TYPE(UpdateEarlyOutFraction, void, float in_fraction);
+
+// ResetEarlyOutFraction has a default argument, which doesn't exist in C, so you can call this function instead to explicitly use it
+_JPC_DEF_UNIFORM_COLLISION_COLLECTOR_MEMBER_FUNCTION_FOREACH_TYPE(ResetEarlyOutFractionDefault, void);
+
+_JPC_DEF_UNIFORM_COLLISION_COLLECTOR_MEMBER_FUNCTION_FOREACH_TYPE(ResetUpdateEarlyOutFraction, void, float in_fraction);
+
+_JPC_DEF_UNIFORM_COLLISION_COLLECTOR_MEMBER_FUNCTION_FOREACH_TYPE(ForceEarlyOut, void);
+
+_JPC_DEF_UNIFORM_COLLISION_COLLECTOR_CONST_MEMBER_FUNCTION_FOREACH_TYPE(ShouldEarlyOut, bool);
+
+_JPC_DEF_UNIFORM_COLLISION_COLLECTOR_CONST_MEMBER_FUNCTION_FOREACH_TYPE(GetEarlyOutFraction, float);
+
+_JPC_DEF_UNIFORM_COLLISION_COLLECTOR_CONST_MEMBER_FUNCTION_FOREACH_TYPE(GetPositiveEarlyOutFraction, float);
+
+_JPC_DEF_UNIFORM_COLLISION_COLLECTOR_MEMBER_FUNCTION_FOREACH_TYPE(Reset, void); // virtual function
+
+_JPC_DEF_UNIFORM_COLLISION_COLLECTOR_MEMBER_FUNCTION_FOREACH_TYPE(OnBody, void, const JPC_Body* in_body); // virtual function
+
+_JPC_DEF_UNIFORM_COLLISION_COLLECTOR_MEMBER_FUNCTION_FOREACH_TYPE(OnBodyEnd, void); // virtual function
+
+_JPC_DEF_UNIFORM_COLLISION_COLLECTOR_MEMBER_FUNCTION_FOREACH_TYPE(SetUserData, void, uint64_t in_user_data); // virtual function
+
+_JPC_DEF_UNIFORM_COLLISION_COLLECTOR_MEMBER_FUNCTION(JPC_CastRayCollector, AddHit, void, const JPC_RayCastResult* in_result) // virtual function
+_JPC_DEF_UNIFORM_COLLISION_COLLECTOR_MEMBER_FUNCTION(JPC_CastShapeCollector, AddHit, void, const JPC_ShapeCastResult* in_result) // virtual function
+_JPC_DEF_UNIFORM_COLLISION_COLLECTOR_MEMBER_FUNCTION(JPC_CollidePointCollector, AddHit, void, const JPC_CollidePointResult* in_result) // virtual function
+_JPC_DEF_UNIFORM_COLLISION_COLLECTOR_MEMBER_FUNCTION(JPC_CollideShapeCollector, AddHit, void, const JPC_CollideShapeResult* in_result) // virtual function
+_JPC_DEF_UNIFORM_COLLISION_COLLECTOR_MEMBER_FUNCTION(JPC_TransformedShapeCollector, AddHit, void, const JPC_TransformedShape* in_result) // virtual function
+
+#undef _JPC_DEF_UNIFORM_COLLISION_COLLECTOR_CONST_MEMBER_FUNCTION
+#undef _JPC_DEF_UNIFORM_COLLISION_COLLECTOR_MEMBER_FUNCTION
+#undef _JPC_DEF_UNIFORM_COLLISION_COLLECTOR_CONST_MEMBER_FUNCTION_FOREACH_TYPE
+#undef _JPC_DEF_UNIFORM_COLLISION_COLLECTOR_MEMBER_FUNCTION_FOREACH_TYPE
+
+//--------------------------------------------------------------------------------------------------
+//
+// JPC_CollideSettingsBase and children
+//
+//--------------------------------------------------------------------------------------------------
+
+JPC_API JPC_CollideSettingsBase JPC_CollideSettingsBase_CreateDefault();
+JPC_API JPC_ShapeCastSettings JPC_ShapeCastSettings_CreateDefault();
+JPC_API JPC_CollideShapeSettings JPC_CollideShapeSettings_CreateDefault();
+
+//--------------------------------------------------------------------------------------------------
+//
+// JPC_CollisionDispatch
+//
+//--------------------------------------------------------------------------------------------------
+
+JPC_API void
+JPC_CollisionDispatch_CollideShapeVsShape(const JPC_Shape* in_shape_1,
+                                          const JPC_Shape* in_shape_2,
+                                          const float in_scale_1[3],
+                                          const float in_scale_2[3],
+                                          const float in_center_of_mass_transform_1[16],
+                                          const float in_center_of_mass_transform_2[16],
+                                          const JPC_SubShapeIDCreator* in_sub_shape_id_creator_1,
+                                          const JPC_SubShapeIDCreator* in_sub_shape_id_creator_2,
+										  const JPC_CollideShapeSettings* in_collide_shape_settings,
+                                          JPC_CollideShapeCollector* io_collector,
+                                          const void* in_shape_filter); // in_shape_filter is optional, can be NULL for always true filter
+
+JPC_API void
+JPC_CollisionDispatch_CastShapeVsShapeLocalSpace(const JPC_ShapeCast* in_shape_cast_local,
+                                                 const JPC_ShapeCastSettings* in_shape_cast_settings,
+                                                 const JPC_Shape* in_shape,
+                                                 const float in_scale[3],
+                                                 const void* in_shape_filter,
+                                                 const float in_center_of_mass_transform_2[16],
+                                                 const JPC_SubShapeIDCreator* in_subshape_id_creator_1,
+                                                 const JPC_SubShapeIDCreator* in_subshape_id_creator_2,
+                                                 JPC_CastShapeCollector* io_collector);
+
+JPC_API void
+JPC_CollisionDispatch_CastShapeVsShapeWorldSpace(const JPC_ShapeCast* in_shape_cast_world,
+                                                 const JPC_ShapeCastSettings* in_shape_cast_settings,
+                                                 const JPC_Shape* in_shape,
+                                                 const float in_scale[3],
+                                                 const void* in_shape_filter,
+                                                 const float in_center_of_mass_transform_2[16],
+                                                 const JPC_SubShapeIDCreator* in_subshape_id_creator_1,
+                                                 const JPC_SubShapeIDCreator* in_subshape_id_creator_2,
+                                                 JPC_CastShapeCollector* io_collector);
+
 //--------------------------------------------------------------------------------------------------
 #ifdef __cplusplus
 }

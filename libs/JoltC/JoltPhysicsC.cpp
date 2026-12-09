@@ -14,6 +14,7 @@
 #include <Jolt/Physics/EPhysicsUpdateError.h>
 #include <Jolt/Physics/Collision/NarrowPhaseQuery.h>
 #include <Jolt/Physics/Collision/CollideShape.h>
+#include <Jolt/Physics/Collision/CollisionDispatch.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/TriangleShape.h>
@@ -28,8 +29,12 @@
 #include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/Collision/Shape/MutableCompoundShape.h>
+#include <Jolt/Physics/Collision/Shape/Shape.h>
+#include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/Physics/Collision/PhysicsMaterial.h>
 #include <Jolt/Physics/Collision/RayCast.h>
+#include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/CollidePointResult.h>
 #include <Jolt/Physics/Constraints/FixedConstraint.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyActivationListener.h>
@@ -314,6 +319,11 @@ FN(toJph)(const JPC_RayCast *in) { assert(in); return reinterpret_cast<const JPH
 FN(toJpc)(JPH::RayCast *in) { assert(in); return reinterpret_cast<JPC_RayCast *>(in); }
 FN(toJph)(JPC_RayCast *in) { assert(in); return reinterpret_cast<JPH::RayCast *>(in); }
 
+FN(toJpc)(const JPH::ShapeCast *in) { assert(in); return reinterpret_cast<const JPC_ShapeCast *>(in); }
+FN(toJph)(const JPC_ShapeCast *in) { assert(in); return reinterpret_cast<const JPH::ShapeCast *>(in); }
+FN(toJpc)(JPH::ShapeCast *in) { assert(in); return reinterpret_cast<JPC_ShapeCast *>(in); }
+FN(toJph)(JPC_ShapeCast *in) { assert(in); return reinterpret_cast<JPH::ShapeCast *>(in); }
+
 FN(toJpc)(const JPH::RRayCast *in) { assert(in); return reinterpret_cast<const JPC_RRayCast *>(in); }
 FN(toJph)(const JPC_RRayCast *in) { assert(in); return reinterpret_cast<const JPH::RRayCast *>(in); }
 FN(toJpc)(JPH::RRayCast *in) { assert(in); return reinterpret_cast<JPC_RRayCast *>(in); }
@@ -358,6 +368,7 @@ FN(toJpc)(JPH::BodyInterface::AddState in) { return reinterpret_cast<JPC_BodyInt
 FN(toJph)(JPC_BodyInterface_AddState* in) { return reinterpret_cast<JPH::BodyInterface::AddState >(in); }
 
 FN(toJpc)(const JPH::TransformedShape *in) { assert(in); return reinterpret_cast<const JPC_TransformedShape *>(in); }
+FN(toJph)(const JPC_TransformedShape *in) { assert(in); return reinterpret_cast<const JPH::TransformedShape *>(in); }
 
 FN(toJph)(const JPC_MassProperties *in) { assert(in); return reinterpret_cast<const JPH::MassProperties *>(in); }
 
@@ -386,6 +397,9 @@ FN(toJpc)(const JPH::ContactManifold *in) {
 
 FN(toJpc)(const JPH::CollideShapeResult *in) {
     assert(in); return reinterpret_cast<const JPC_CollideShapeResult *>(in);
+}
+FN(toJph)(const JPC_CollideShapeResult *in) {
+    assert(in); return reinterpret_cast<const JPH::CollideShapeResult *>(in);
 }
 
 FN(toJpc)(JPH::ContactSettings *in) {
@@ -430,6 +444,58 @@ FN(toJpc)(const JPH::AABox *in) { assert(in); return reinterpret_cast<const JPC_
 FN(toJph)(const JPC_AABox *in) { assert(in); return reinterpret_cast<const JPH::AABox *>(in); }
 FN(toJpc)(JPH::AABox *in) { assert(in); return reinterpret_cast<JPC_AABox *>(in); }
 FN(toJph)(JPC_AABox *in) { assert(in); return reinterpret_cast<JPH::AABox *>(in); }
+
+#define DEF_PTR_CONVERSION_FNS(JPHtype, JPCtype) \
+	FN(toJpc)(const JPHtype *in) { assert(in); return reinterpret_cast<const JPCtype *>(in); }\
+	FN(toJph)(const JPCtype *in) { assert(in); return reinterpret_cast<const JPHtype *>(in); }\
+	FN(toJpc)(JPHtype *in) { assert(in); return reinterpret_cast<JPCtype *>(in); }\
+	FN(toJph)(JPCtype *in) { assert(in); return reinterpret_cast<JPHtype *>(in); }
+
+DEF_PTR_CONVERSION_FNS(JPH::CastRayCollector, JPC_CastRayCollector)
+DEF_PTR_CONVERSION_FNS(JPH::CastShapeCollector, JPC_CastShapeCollector)
+DEF_PTR_CONVERSION_FNS(JPH::CollidePointCollector, JPC_CollidePointCollector)
+DEF_PTR_CONVERSION_FNS(JPH::CollideShapeCollector, JPC_CollideShapeCollector)
+DEF_PTR_CONVERSION_FNS(JPH::TransformedShapeCollector, JPC_TransformedShapeCollector)
+
+static_assert(sizeof(JPC_RayCastResult) == sizeof(JPH::RayCastResult), "structs out of sync");
+static_assert(alignof(JPC_RayCastResult) == alignof(JPH::RayCastResult), "structs out of sync");
+
+static_assert(sizeof(JPC_ShapeCastResult) == sizeof(JPH::ShapeCastResult), "structs out of sync");
+static_assert(offsetof(JPC_ShapeCastResult, fraction) == offsetof(JPH::ShapeCastResult, mFraction), "structs out of sync");
+static_assert(offsetof(JPC_ShapeCastResult, is_back_face_hit) == offsetof(JPH::ShapeCastResult, mIsBackFaceHit), "structs out of sync");
+static_assert(alignof(JPC_ShapeCastResult) == alignof(JPH::ShapeCastResult), "structs out of sync");
+
+static_assert(sizeof(JPC_CollidePointResult) == sizeof(JPH::CollidePointResult), "structs out of sync");
+static_assert(alignof(JPC_CollidePointResult) == alignof(JPH::CollidePointResult), "structs out of sync");
+
+static_assert(sizeof(JPC_CollideShapeResult) == sizeof(JPH::CollideShapeResult), "structs out of sync");
+static_assert(alignof(JPC_CollideShapeResult) == alignof(JPH::CollideShapeResult), "structs out of sync");
+
+static_assert(sizeof(JPC_TransformedShape) == sizeof(JPH::TransformedShape), "structs out of sync");
+static_assert(alignof(JPC_TransformedShape) == alignof(JPH::TransformedShape), "structs out of sync");
+
+DEF_PTR_CONVERSION_FNS(JPH::ShapeCastResult, JPC_ShapeCastResult)
+DEF_PTR_CONVERSION_FNS(JPH::CollidePointResult, JPC_CollidePointResult)
+
+static_assert(sizeof(JPH::CollideSettingsBase) == sizeof(JPC_CollideSettingsBase), "structs are out of sync");
+static_assert(alignof(JPH::CollideSettingsBase) == alignof(JPC_CollideSettingsBase), "structs are out of sync");
+static_assert(offsetof(JPH::CollideSettingsBase, mActiveEdgeMovementDirection) == offsetof(JPC_CollideSettingsBase, active_edge_movement_direction), "structs are out of sync");
+
+DEF_PTR_CONVERSION_FNS(JPH::CollideSettingsBase, JPC_CollideSettingsBase)
+
+static_assert(sizeof(JPH::ShapeCastSettings) == sizeof(JPC_ShapeCastSettings), "structs are out of sync");
+static_assert(alignof(JPH::ShapeCastSettings) == alignof(JPC_ShapeCastSettings), "structs are out of sync");
+static_assert(offsetof(JPH::ShapeCastSettings, mReturnDeepestPoint) == offsetof(JPC_ShapeCastSettings, return_deepest_point), "structs are out of sync");
+static_assert(offsetof(JPH::ShapeCastSettings, mBackFaceModeTriangles) == offsetof(JPC_ShapeCastSettings, back_face_mode_triangles), "structs are out of sync");
+
+DEF_PTR_CONVERSION_FNS(JPH::ShapeCastSettings, JPC_ShapeCastSettings)
+
+static_assert(sizeof(JPH::CollideShapeSettings) == sizeof(JPC_CollideShapeSettings), "structs are out of sync");
+static_assert(alignof(JPH::CollideShapeSettings) == alignof(JPC_CollideShapeSettings), "structs are out of sync");
+static_assert(offsetof(JPH::CollideShapeSettings, mMaxSeparationDistance) == offsetof(JPC_CollideShapeSettings, max_separation_distance), "structs are out of sync");
+static_assert(offsetof(JPH::CollideShapeSettings, mBackFaceMode) == offsetof(JPC_CollideShapeSettings, back_face_mode), "structs are out of sync");
+
+DEF_PTR_CONVERSION_FNS(JPH::CollideShapeSettings, JPC_CollideShapeSettings)
 
 #if JPC_DEBUG_RENDERER == 1
 FN(toJpc)(const JPH::BodyManager::DrawSettings *in) { assert(in); return reinterpret_cast<const JPC_BodyManager_DrawSettings *>(in); }
@@ -3524,4 +3590,208 @@ JPC_CharacterVirtual_SetLinearVelocity(JPC_CharacterVirtual *in_character, const
 {
     toJph(in_character)->SetLinearVelocity(loadVec3(in_linear_velocity));
 }
+//--------------------------------------------------------------------------------------------------
+//
+// JPC_CollisionCollector
+//
+//--------------------------------------------------------------------------------------------------
+
+#define DO_FOREACH_COLLECTOR \
+	X(CastRayCollector, RayCastResult)\
+	X(CastShapeCollector, ShapeCastResult)\
+	X(CollidePointCollector, CollidePointResult)\
+	X(CollideShapeCollector, CollideShapeResult)\
+	X(TransformedShapeCollector, TransformedShape)
+
+#define X(typen, resulttype)                                                                                 \
+JPC_API JPC_##typen*                                                                                         \
+JPC_##typen##_Create(void(*add_hit_function)(void* user_data, const JPC_##resulttype* body), void* user_data)\
+{                                                                                                            \
+    class LocalImpl : public JPH::typen                                                                      \
+    {                                                                                                        \
+        ~LocalImpl() override = default;                                                                     \
+        LocalImpl(void(*in_addHitFunction)(void*, const JPC_##resulttype*), void* in_userData)               \
+            : JPH::typen()                                                                                   \
+            , addHitFunction(in_addHitFunction)                                                              \
+            , userData(in_userData)                                                                          \
+        {                                                                                                    \
+        }                                                                                                    \
+                                                                                                             \
+        void(*addHitFunction)(void* user_data, const JPC_##resulttype* body);                                \
+        void* userData;                                                                                      \
+        void AddHit(const JPH::resulttype& in_result) override                                               \
+        {                                                                                                    \
+            this->addHitFunction(this->userData, toJpc(&in_result));                                         \
+        }                                                                                                    \
+    };                                                                                                       \
+    return toJpc(new LocalImpl(add_hit_function, user_data));                                                \
+}
+DO_FOREACH_COLLECTOR
+
+#undef X
+#define X(typen, ...) JPC_API void JPC_##typen##_Destroy(JPC_##typen* in_self) { delete toJph(in_self); }
+DO_FOREACH_COLLECTOR
+
+#undef X
+#define X(typen, ...) JPC_API void JPC_##typen##_SetContext(JPC_##typen * in_self, const JPC_TransformedShape* in_context) { toJph(in_self)->SetContext(toJph(in_context)); }
+DO_FOREACH_COLLECTOR
+
+#undef X
+#define X(typen, ...) JPC_API const JPC_TransformedShape* JPC_##typen##_GetContext(const JPC_##typen * in_self) { return toJpc(toJph(in_self)->GetContext()); }
+DO_FOREACH_COLLECTOR
+
+#undef X
+#define X(typen, ...) JPC_API void JPC_##typen##_UpdateEarlyOutFraction(JPC_##typen * in_self, float in_fraction) { toJph(in_self)->UpdateEarlyOutFraction(in_fraction); }
+DO_FOREACH_COLLECTOR
+
+#undef X
+#define X(typen, ...) JPC_API void JPC_##typen##_ResetEarlyOutFractionDefault(JPC_##typen * in_self) { toJph(in_self)->ResetEarlyOutFraction(); }
+DO_FOREACH_COLLECTOR
+
+#undef X
+#define X(typen, ...) JPC_API void JPC_##typen##_ResetEarlyOutFraction(JPC_##typen * in_self, float in_fraction) { toJph(in_self)->ResetEarlyOutFraction(in_fraction); }
+DO_FOREACH_COLLECTOR
+
+#undef X
+#define X(typen, ...) JPC_API void JPC_##typen##_ForceEarlyOut(JPC_##typen * in_self) { toJph(in_self)->ForceEarlyOut(); }
+DO_FOREACH_COLLECTOR
+
+#undef X
+#define X(typen, ...) JPC_API bool JPC_##typen##_ShouldEarlyOut(const JPC_##typen * in_self) { return toJph(in_self)->ShouldEarlyOut(); }
+DO_FOREACH_COLLECTOR
+
+#undef X
+#define X(typen, ...) JPC_API float JPC_##typen##_GetEarlyOutFraction(const JPC_##typen * in_self) { return toJph(in_self)->GetEarlyOutFraction(); }
+DO_FOREACH_COLLECTOR
+
+#undef X
+#define X(typen, ...) JPC_API float JPC_##typen##_GetPositiveEarlyOutFraction(const JPC_##typen * in_self) { return toJph(in_self)->GetPositiveEarlyOutFraction(); }
+DO_FOREACH_COLLECTOR
+
+#undef X
+#define X(typen, ...) JPC_API void JPC_##typen##_Reset(JPC_##typen * in_self) { toJph(in_self)->Reset(); }
+DO_FOREACH_COLLECTOR
+
+#undef X
+#define X(typen, ...) JPC_API void JPC_##typen##_OnBody(JPC_##typen * in_self, const JPC_Body* in_body) { toJph(in_self)->OnBody(*toJph(in_body)); }
+DO_FOREACH_COLLECTOR
+
+#undef X
+#define X(typen, ...) JPC_API void JPC_##typen##_OnBodyEnd(JPC_##typen * in_self) { toJph(in_self)->OnBodyEnd(); }
+DO_FOREACH_COLLECTOR
+
+#undef X
+#define X(typen, ...) JPC_API void JPC_##typen##_SetUserData(JPC_##typen * in_self, uint64_t in_user_data) { toJph(in_self)->SetUserData(in_user_data); }
+DO_FOREACH_COLLECTOR
+
+JPC_API void JPC_CastRayCollector_AddHit(JPC_CastRayCollector* in_self, const JPC_RayCastResult* in_result) { toJph(in_self)->AddHit(*toJph(in_result)); }
+JPC_API void JPC_CastShapeCollector_AddHit(JPC_CastShapeCollector* in_self, const JPC_ShapeCastResult* in_result) { toJph(in_self)->AddHit(*toJph(in_result)); }
+JPC_API void JPC_CollidePointCollector_AddHit(JPC_CollidePointCollector* in_self, const JPC_CollidePointResult* in_result) { toJph(in_self)->AddHit(*toJph(in_result)); }
+JPC_API void JPC_CollideShapeCollector_AddHit(JPC_CollideShapeCollector* in_self, const JPC_CollideShapeResult* in_result) { toJph(in_self)->AddHit(*toJph(in_result)); }
+JPC_API void JPC_TransformedShapeCollector_AddHit(JPC_TransformedShapeCollector* in_self, const JPC_TransformedShape* in_result) { toJph(in_self)->AddHit(*toJph(in_result)); }
+
+//--------------------------------------------------------------------------------------------------
+//
+// JPC_CollideSettingsBase and children
+//
+//--------------------------------------------------------------------------------------------------
+
+JPC_API JPC_CollideSettingsBase JPC_CollideSettingsBase_CreateDefault()
+{
+	JPH::CollideSettingsBase base{};
+	return *toJpc(&base);
+}
+
+JPC_API JPC_ShapeCastSettings JPC_ShapeCastSettings_CreateDefault()
+{
+	JPH::ShapeCastSettings base{};
+	return *toJpc(&base);
+}
+
+JPC_API JPC_CollideShapeSettings JPC_CollideShapeSettings_CreateDefault()
+{
+	JPH::CollideShapeSettings base{};
+	return *toJpc(&base);
+}
+
+//--------------------------------------------------------------------------------------------------
+//
+// JPC_CollisionDispatch
+//
+//--------------------------------------------------------------------------------------------------
+
+
+JPC_API void
+JPC_CollisionDispatch_CollideShapeVsShape(const JPC_Shape* in_shape_1,
+                                          const JPC_Shape* in_shape_2,
+                                          const float in_scale_1[3],
+                                          const float in_scale_2[3],
+                                          const float in_center_of_mass_transform_1[16],
+                                          const float in_center_of_mass_transform_2[16],
+                                          const JPC_SubShapeIDCreator* in_subshape_id_creator_1,
+                                          const JPC_SubShapeIDCreator* in_subshape_id_creator_2,
+										  const JPC_CollideShapeSettings* in_collide_shape_settings,
+                                          JPC_CollideShapeCollector* io_collector,
+                                          const void* in_shape_filter)
+{
+    const JPH::ShapeFilter defaultFilter{};
+    JPH::CollisionDispatch::sCollideShapeVsShape(toJph(in_shape_1),
+                                                 toJph(in_shape_2),
+                                                 loadVec3(in_scale_1),
+                                                 loadVec3(in_scale_2),
+                                                 loadMat44(in_center_of_mass_transform_1),
+                                                 loadMat44(in_center_of_mass_transform_2),
+                                                 *toJph(in_subshape_id_creator_1),
+                                                 *toJph(in_subshape_id_creator_2),
+                                                 *toJph(in_collide_shape_settings),
+                                                 *toJph(io_collector),
+                                                 in_shape_filter ? *static_cast<const JPH::ShapeFilter*>(in_shape_filter) : defaultFilter);
+}
+
+JPC_API void
+JPC_CollisionDispatch_CastShapeVsShapeLocalSpace(const JPC_ShapeCast* in_shape_cast_local,
+                                                 const JPC_ShapeCastSettings* in_shape_cast_settings,
+                                                 const JPC_Shape* in_shape,
+                                                 const float in_scale[3],
+                                                 const void* in_shape_filter,
+                                                 const float in_center_of_mass_transform_2[16],
+                                                 const JPC_SubShapeIDCreator* in_subshape_id_creator_1,
+                                                 const JPC_SubShapeIDCreator* in_subshape_id_creator_2,
+                                                 JPC_CastShapeCollector* io_collector)
+{
+    const JPH::ShapeFilter defaultFilter{};
+    JPH::CollisionDispatch::sCastShapeVsShapeLocalSpace(*toJph(in_shape_cast_local),
+                                                        *toJph(in_shape_cast_settings),
+                                                        toJph(in_shape),
+                                                        loadVec3(in_scale),
+                                                        in_shape_filter ? *static_cast<const JPH::ShapeFilter*>(in_shape_filter) : defaultFilter,
+                                                        loadMat44(in_center_of_mass_transform_2),
+                                                        *toJph(in_subshape_id_creator_1),
+                                                        *toJph(in_subshape_id_creator_2),
+                                                        *toJph(io_collector));
+}
+
+JPC_API void
+JPC_CollisionDispatch_CastShapeVsShapeWorldSpace(const JPC_ShapeCast* in_shape_cast_world,
+                                                 const JPC_ShapeCastSettings* in_shape_cast_settings,
+                                                 const JPC_Shape* in_shape,
+                                                 const float in_scale[3],
+                                                 const void* in_shape_filter,
+                                                 const float in_center_of_mass_transform_2[16],
+                                                 const JPC_SubShapeIDCreator* in_subshape_id_creator_1,
+                                                 const JPC_SubShapeIDCreator* in_subshape_id_creator_2,
+                                                 JPC_CastShapeCollector* io_collector)
+{
+    const JPH::ShapeFilter defaultFilter{};
+    JPH::CollisionDispatch::sCastShapeVsShapeWorldSpace(*toJph(in_shape_cast_world),
+                                                        *toJph(in_shape_cast_settings),
+                                                        toJph(in_shape),
+                                                        loadVec3(in_scale),
+                                                        in_shape_filter ? *static_cast<const JPH::ShapeFilter*>(in_shape_filter) : defaultFilter,
+                                                        loadMat44(in_center_of_mass_transform_2),
+                                                        *toJph(in_subshape_id_creator_1),
+                                                        *toJph(in_subshape_id_creator_2),
+                                                        *toJph(io_collector));
+}
+
 //--------------------------------------------------------------------------------------------------
