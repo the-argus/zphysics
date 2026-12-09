@@ -3854,11 +3854,11 @@ pub const BoxShape = opaque {
 //
 //--------------------------------------------------------------------------------------------------
 pub const ConvexHullShape = opaque {
-    pub fn asShape(shape: *const BoxShape) *const Shape {
+    pub fn asShape(shape: *const ConvexHullShape) *const Shape {
         return @ptrCast(shape);
     }
 
-    pub fn asShapeMut(shape: *BoxShape) *Shape {
+    pub fn asShapeMut(shape: *ConvexHullShape) *Shape {
         return @ptrCast(shape);
     }
 
