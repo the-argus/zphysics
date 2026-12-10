@@ -3849,6 +3849,15 @@ pub const Shape = opaque {
     pub fn saveWithChildrenAll(shape: *const Shape, stream_out: *StreamOut) void {
         c.JPC_Shape_SaveWithChildren_All(@ptrCast(shape), stream_out);
     }
+
+    pub fn isValidScale(shape: *Shape, scale: [3]f32) bool {
+        return c.JPC_Shape_IsValidScale(@ptrCast(shape), @ptrCast(&scale));
+    }
+
+    pub fn scaleShape(shape: *Shape, scale: [3]f32) !*Shape {
+        return @ptrCast(c.JPC_Shape_ScaleShape(@ptrCast(shape), @ptrCast(&scale)) orelse
+            return error.FailedToScaleShape);
+    }
 };
 
 //--------------------------------------------------------------------------------------------------
@@ -5011,6 +5020,65 @@ test "zphysics.body.getBodiesUnsafe_after_destroy" {
     //following should not throw panic
     //zig does not have panic handler for unit tests so best we can do is test happy path or crash program
     _ = tryGetBody(all_bodies, b2);
+}
+
+test "zphysics.shape.scaleshape" {
+    try init(std.testing.allocator, std.testing.io, .{});
+    defer deinit();
+
+    const my_broad_phase_layer_interface = test_cb1.MyBroadphaseLayerInterface.init();
+    const my_broad_phase_should_collide = test_cb1.MyObjectVsBroadPhaseLayerFilter{};
+    const my_object_should_collide = test_cb1.MyObjectLayerPairFilter{};
+
+    const physics_system = try PhysicsSystem.create(
+        @as(*const BroadPhaseLayerInterface, @ptrCast(&my_broad_phase_layer_interface)),
+        @as(*const ObjectVsBroadPhaseLayerFilter, @ptrCast(&my_broad_phase_should_collide)),
+        @as(*const ObjectLayerPairFilter, @ptrCast(&my_object_should_collide)),
+        .{},
+    );
+    defer physics_system.destroy();
+
+    const half_extents = [_]f32{ 1.0, 2.0, 3.0 };
+    const shape_settings = try BoxShapeSettings.create(half_extents);
+    defer shape_settings.asShapeSettings().release();
+
+    const shape = try shape_settings.asShapeSettings().createShape();
+    defer shape.release();
+
+    const non_uniform_scale = [_]f32{ 100, 20, 3 };
+    // const non_uniform_scale_v4 = [_]f32{ 100, 20, 3, 0 };
+
+    try expect(!shape.isValidScale(.{ 0, 0, 0 }));
+    try expect(!shape.isValidScale(.{ 1, 0, 0 }));
+    try expect(!shape.isValidScale(.{ 0, 1, 0 }));
+    try expect(!shape.isValidScale(.{ 0, 0, 1 }));
+    try expect(shape.isValidScale(.{ 1, 1, 1 }));
+    try expect(shape.isValidScale(non_uniform_scale));
+
+    // jolt internally will just return the same shape if the scale is basically the same
+    const equivalent_shape = try shape.scaleShape(.{ 1, 1, 1 });
+    defer equivalent_shape.release();
+    try std.testing.expectEqual(shape, equivalent_shape);
+
+    const scaled_shape = try shape.scaleShape(.{ 100, 20, 3 });
+    defer scaled_shape.release();
+    try expect(scaled_shape != shape);
+
+    const shape_box = shape.getLocalBounds();
+    try std.testing.expectEqualSlices(f32, shape_box.min[0..3], &.{ -half_extents[0], -half_extents[1], -half_extents[2] });
+    try std.testing.expectEqualSlices(f32, shape_box.max[0..3], &half_extents);
+
+    const scaled_shape_box = scaled_shape.getLocalBounds();
+    try std.testing.expectEqualSlices(f32, scaled_shape_box.min[0..3], &.{
+        -half_extents[0] * non_uniform_scale[0],
+        -half_extents[1] * non_uniform_scale[1],
+        -half_extents[2] * non_uniform_scale[2],
+    });
+    try std.testing.expectEqualSlices(f32, scaled_shape_box.max[0..3], &.{
+        half_extents[0] * non_uniform_scale[0],
+        half_extents[1] * non_uniform_scale[1],
+        half_extents[2] * non_uniform_scale[2],
+    });
 }
 
 test "zphysics.body.motion" {

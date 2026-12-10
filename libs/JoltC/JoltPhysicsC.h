@@ -1955,6 +1955,13 @@ JPC_Shape_sRestoreWithChildren(void *in_stream_in, JPC_IDToShapeMap *io_shape_ma
 // This version uses temporary reverse mappings and thus will restore all shape IDs.
 JPC_API JPC_Shape*
 JPC_Shape_sRestoreWithChildren_All(void *in_stream_in); 
+
+JPC_API bool
+JPC_Shape_IsValidScale(const JPC_Shape *in_shape, const float in_scale[3]);
+
+JPC_API JPC_Shape*
+JPC_Shape_ScaleShape(JPC_Shape *in_shape, const float in_scale[3]);
+
 //--------------------------------------------------------------------------------------------------
 //
 // JPC_Shape Serialization Structures

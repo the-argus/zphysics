@@ -2146,6 +2146,26 @@ JPC_Shape_sRestoreWithChildren_All(void *in_stream_in)
 	shape->AddRef();
 	return toJpc(shape);
 }
+
+JPC_API bool
+JPC_Shape_IsValidScale(const JPC_Shape *in_shape, const float in_scale[3])
+{
+    assert(in_shape && in_scale);
+
+    return toJph(in_shape)->IsValidScale(loadVec3(in_scale));
+}
+
+JPC_API JPC_Shape*
+JPC_Shape_ScaleShape(JPC_Shape *in_shape, const float in_scale[3])
+{
+    assert(in_shape && in_scale);
+    const JPH::Result result = toJph(in_shape)->ScaleShape(loadVec3(in_scale));
+    if (!result.IsValid()) return nullptr;
+    JPH::Shape *shape = const_cast<JPH::Shape *>(result.Get().GetPtr());
+    shape->AddRef();
+    return toJpc(shape);
+}
+
 //--------------------------------------------------------------------------------------------------
 //
 // JPC_Shape Serialization Structures
