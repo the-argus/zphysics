@@ -1400,7 +1400,7 @@ JPC_API JPC_Shape *
 JPC_ShapeSettings_CreateShape(const JPC_ShapeSettings *in_settings)
 {
     const JPH::Result result = toJph(in_settings)->Create();
-    if (result.HasError()) return nullptr;
+    if (!result.IsValid()) return nullptr;
     JPH::Shape *shape = const_cast<JPH::Shape *>(result.Get().GetPtr());
     shape->AddRef();
     return toJpc(shape);
