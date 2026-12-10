@@ -1338,6 +1338,41 @@ JPC_NarrowPhaseQuery_CastRay(const JPC_NarrowPhaseQuery *in_query,
         in_body_filter ?
             *static_cast<const JPH::BodyFilter *>(in_body_filter) : body_filter);
 }
+JPC_API void
+JPC_NarrowPhaseQuery_CastShape(const JPC_NarrowPhaseQuery *in_query,
+                               const JPC_ShapeCast *in_shape_cast,
+                               const JPC_ShapeCastSettings *in_shape_cast_settings,
+                               const JPC_Real in_base_offset[3],
+                               JPC_CastShapeCollector *io_collector,
+                               const void *in_broad_phase_layer_filter,
+                               const void *in_object_layer_filter,
+                               const void *in_body_filter,
+                               const void *in_shape_filter)
+{
+    assert(in_query && in_shape_cast && io_collector && in_shape_cast_settings);
+
+    const JPH::BroadPhaseLayerFilter broad_phase_layer_filter{};
+    const JPH::ObjectLayerFilter object_layer_filter{};
+    const JPH::BodyFilter body_filter{};
+    const JPH::ShapeFilter shape_filter{};
+
+    auto query = reinterpret_cast<const JPH::NarrowPhaseQuery *>(in_query);
+	JPH::RShapeCast asReal(*toJph(in_shape_cast));
+    query->CastShape(
+         asReal,
+         *toJph(in_shape_cast_settings),
+         loadRVec3(in_base_offset),
+         *toJph(io_collector),
+         in_broad_phase_layer_filter ?
+             *static_cast<const JPH::BroadPhaseLayerFilter *>(in_broad_phase_layer_filter) :
+             broad_phase_layer_filter,
+         in_object_layer_filter ?
+             *static_cast<const JPH::ObjectLayerFilter *>(in_object_layer_filter) : object_layer_filter,
+         in_body_filter ?
+             *static_cast<const JPH::BodyFilter *>(in_body_filter) : body_filter,
+         in_shape_filter ?
+             *static_cast<const JPH::ShapeFilter *>(in_shape_filter) : shape_filter);
+}
 //--------------------------------------------------------------------------------------------------
 //
 // JPC_ShapeSettings

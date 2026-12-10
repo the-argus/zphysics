@@ -1006,10 +1006,17 @@ pub const CharacterVirtualSettings = extern struct {
 
 pub const ShapeCast = extern struct {
     shape: *const Shape,
-    scale: [3]f32 align(16),
-    center_of_mass_start: [16]f32 align(16),
+    scale: [3]f32 align(16) = .{ 1, 1, 1 },
+    center_of_mass_start: [16]f32 align(16) = identity,
     direction: [3]f32 align(16),
-    shape_world_bounds: AABox, // cached
+    shape_world_bounds: AABox = std.mem.zeroes(AABox), // cached
+
+    const identity = [_]f32{
+        1, 0, 0, 0, //
+        0, 1, 0, 0, //
+        0, 0, 1, 0, //
+        0, 0, 0, 1, //
+    };
 
     pub fn getPointOnRay(self: *const ShapeCast, fraction: f32) [3]f32 {
         return .{
@@ -2154,6 +2161,12 @@ pub const NarrowPhaseQuery = opaque {
         object_layer_filter: ?*const ObjectLayerFilter = null,
         body_filter: ?*const BodyFilter = null,
     };
+    pub const CastShapeArgs = struct {
+        broadphase_layer_filter: ?*const BroadPhaseLayerFilter = null,
+        object_layer_filter: ?*const ObjectLayerFilter = null,
+        body_filter: ?*const BodyFilter = null,
+        shape_filter: ?*const ShapeFilter = null,
+    };
     pub fn castRay(
         query: *const NarrowPhaseQuery,
         ray: RRayCast,
@@ -2169,6 +2182,27 @@ pub const NarrowPhaseQuery = opaque {
             args.body_filter,
         );
         return .{ .has_hit = has_hit, .hit = hit };
+    }
+
+    pub fn castShape(
+        query: *const NarrowPhaseQuery,
+        shape_cast: *const ShapeCast,
+        shape_cast_settings: *const ShapeCastSettings,
+        base_offset: [3]Real,
+        collector: *CastShapeCollector,
+        args: CastShapeArgs,
+    ) void {
+        c.JPC_NarrowPhaseQuery_CastShape(
+            @ptrCast(query),
+            @ptrCast(shape_cast),
+            @ptrCast(shape_cast_settings),
+            @ptrCast(&base_offset),
+            @ptrCast(collector),
+            args.broadphase_layer_filter,
+            args.object_layer_filter,
+            args.body_filter,
+            args.shape_filter,
+        );
     }
 };
 //--------------------------------------------------------------------------------------------------
@@ -4779,6 +4813,36 @@ test "zphysics.body.basic" {
         try expect(result.hit.body_id == body_id);
         try expect(result.hit.sub_shape_id == .empty);
         try expect(std.math.approxEqAbs(f32, result.hit.fraction, 0.5, 0.001) == true);
+
+        const box_shape_settings = try BoxShapeSettings.create(.{ 0.5, 0.5, 0.5 });
+        defer box_shape_settings.asShapeSettings().release();
+        const box_shape = try box_shape_settings.asShapeSettings().createShape();
+        defer box_shape.release();
+        const translated = [_]f32{
+            1, 0,  0, 0,
+            0, 1,  0, 0,
+            0, 0,  1, 0,
+            0, 50, 0, 1,
+        };
+        const shape_cast = ShapeCast{ .shape = box_shape, .direction = .{ 0, -100, 0 }, .center_of_mass_start = translated };
+        const shape_cast_settings = ShapeCastSettings.init();
+        const Collector = struct {
+            result: ?ShapeCastResult = null,
+            pub fn addHit(user_data: ?*anyopaque, handler_result: *const ShapeCastResult) callconv(.c) void {
+                if (user_data) |opaquethis| {
+                    const casted_this: *@This() = @ptrCast(@alignCast(opaquethis));
+                    expect(casted_this.result == null) catch @panic("Test failure, multiple hits for one shapecast?");
+                    casted_this.result = handler_result.*;
+                }
+            }
+        };
+        var collector_impl = Collector{};
+        const cast_shape_collector = CastShapeCollector.create(&Collector.addHit, &collector_impl);
+        defer cast_shape_collector.deinit();
+        query.castShape(&shape_cast, &shape_cast_settings, .{ 0, 0, 0 }, cast_shape_collector, .{});
+
+        try expect(collector_impl.result != null);
+        try std.testing.expectApproxEqAbs(collector_impl.result.?.fraction, 0.5, 0.05);
 
         result = query.castRay(.{ .origin = .{ 0, 10, 0, 1 }, .direction = .{ 0, 20, 0, 0 } }, .{});
         try expect(result.has_hit == false);

@@ -1568,6 +1568,16 @@ JPC_NarrowPhaseQuery_CastRay(const JPC_NarrowPhaseQuery *in_query,
                              const void *in_broad_phase_layer_filter, // Can be NULL (no filter)
                              const void *in_object_layer_filter, // Can be NULL (no filter)
                              const void *in_body_filter); // Can be NULL (no filter)
+JPC_API void
+JPC_NarrowPhaseQuery_CastShape(const JPC_NarrowPhaseQuery *in_query,
+                               const JPC_ShapeCast *in_shape_cast,
+                               const JPC_ShapeCastSettings *in_shape_cast_settings,
+                               const JPC_Real in_base_offset[3],
+                               JPC_CastShapeCollector *io_collector,
+                               const void *in_broad_phase_layer_filter,
+                               const void *in_object_layer_filter,
+                               const void *in_body_filter,
+                               const void *in_shape_filter);
 //--------------------------------------------------------------------------------------------------
 //
 // JPC_ShapeSettings
